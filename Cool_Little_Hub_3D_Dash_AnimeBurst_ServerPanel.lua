@@ -36,6 +36,7 @@ local dashSettings = {
     enabled = true, locked = false, noCooldown = false, unlimitedPower = false,
     betaEcho = false, lookDash = false, cameraSnap = true, modeDetached = false,
     windupTime = 0.055, spoolTime = 0.08, thrustTime = 0.17, brakeTime = 0.28,
+    visualEffectsEnabled = true, windEnabled = true,
 }
 local function loadAutoDash()
     if not hasFS() then return end
@@ -58,6 +59,8 @@ local function saveAutoDash()
             unlimitedPower = dashSettings.unlimitedPower, betaEcho = dashSettings.betaEcho,
             lookDash = dashSettings.lookDash, cameraSnap = dashSettings.cameraSnap,
             modeDetached = dashSettings.modeDetached,
+            visualEffectsEnabled = dashSettings.visualEffectsEnabled,
+            windEnabled = dashSettings.windEnabled,
         }))
     end)
 end
@@ -84,7 +87,13 @@ secretPanel.Size = UDim2.new(0, 286, 0, 190)
 secretPanel.Position = UDim2.new(1, -300, 0.5, -95)
 secretPanel.BackgroundColor3 = THEME.bg
 secretPanel.BorderSizePixel = 0
-secretPanel.Visible = true
+local SECRET_PANEL_DISMISSED_FILE = "poleznaya_secret_panel_closed.flag"
+local secretPanelDismissed = false
+if hasFS() then
+    local okDismissed, existsDismissed = pcall(isfile, SECRET_PANEL_DISMISSED_FILE)
+    secretPanelDismissed = okDismissed and existsDismissed == true
+end
+secretPanel.Visible = not secretPanelDismissed
 secretPanel.ZIndex = 500
 secretPanel.Parent = gui
 Instance.new("UICorner", secretPanel).CornerRadius = UDim.new(0, 12)
@@ -95,7 +104,7 @@ secretStroke.Transparency = 0.15
 secretStroke.Parent = secretPanel
 
 local secretTitle = Instance.new("TextLabel")
-secretTitle.Size = UDim2.new(1, -20, 0, 30)
+secretTitle.Size = UDim2.new(1, -52, 0, 30)
 secretTitle.Position = UDim2.new(0, 10, 0, 8)
 secretTitle.BackgroundTransparency = 1
 secretTitle.Text = "SECRET ACCESS"
@@ -105,6 +114,25 @@ secretTitle.TextSize = 16
 secretTitle.TextXAlignment = Enum.TextXAlignment.Left
 secretTitle.ZIndex = 501
 secretTitle.Parent = secretPanel
+
+local secretCloseButton = Instance.new("TextButton")
+secretCloseButton.Name = "CloseSecretPanelForever"
+secretCloseButton.Size = UDim2.new(0, 26, 0, 26)
+secretCloseButton.Position = UDim2.new(1, -32, 0, 7)
+secretCloseButton.BackgroundColor3 = THEME.surface
+secretCloseButton.Text = "×"
+secretCloseButton.TextColor3 = THEME.white
+secretCloseButton.Font = Enum.Font.GothamBold
+secretCloseButton.TextSize = 18
+secretCloseButton.BorderSizePixel = 0
+secretCloseButton.ZIndex = 503
+secretCloseButton.Parent = secretPanel
+Instance.new("UICorner", secretCloseButton).CornerRadius = UDim.new(0, 7)
+secretCloseButton.MouseButton1Click:Connect(function()
+    secretPanelDismissed = true
+    if hasFS() then pcall(writefile, SECRET_PANEL_DISMISSED_FILE, "closed") end
+    if secretPanel and secretPanel.Parent then secretPanel:Destroy() end
+end)
 
 local secretHint = Instance.new("TextLabel")
 secretHint.Size = UDim2.new(1, -20, 0, 28)
@@ -567,6 +595,23 @@ local function snapCameraToDirection(root, horizDir, lookLift)
 end
 
 -- ═══════════ DASH EFFECTS ═══════════
+local activeNonWindEffects = {}
+local function trackNonWindEffect(instance)
+    for i = #activeNonWindEffects, 1, -1 do
+        if not activeNonWindEffects[i] or not activeNonWindEffects[i].Parent then
+            table.remove(activeNonWindEffects, i)
+        end
+    end
+    table.insert(activeNonWindEffects, instance)
+end
+local function clearNonWindEffects()
+    for i = #activeNonWindEffects, 1, -1 do
+        local instance = activeNonWindEffects[i]
+        if instance and instance.Parent then instance:Destroy() end
+        activeNonWindEffects[i] = nil
+    end
+end
+
 local function playDashAnim(char, hum, duration)
     if not char or not hum or hum.Health <= 0 then return end
     -- Процедурная локальная анимация: отдельные наборы Motor6D для R6 и R15.
@@ -618,12 +663,13 @@ local function playDashAnim(char, hum, duration)
 end
 
 local function spawnEnergySparks()
+    if not dashSettings.visualEffectsEnabled then return end
     local center = dashBtn.AbsolutePosition + dashBtn.AbsoluteSize * 0.5
     local count = dashSettings.unlimitedPower and 18 or 10
     for i = 1, count do
         local spark = Instance.new("Frame"); local sz = math.random(4, 9)
         spark.Size = UDim2.new(0, sz, 0, sz); spark.Position = UDim2.new(0, center.X - sz * 0.5, 0, center.Y - sz * 0.5)
-        spark.BackgroundColor3 = (i % 2 == 0) and THEME.energy or THEME.red_hi; spark.BorderSizePixel = 0; spark.ZIndex = 160; spark.Parent = dashGui; Instance.new("UICorner", spark).CornerRadius = UDim.new(1, 0)
+        spark.BackgroundColor3 = (i % 2 == 0) and THEME.energy or THEME.red_hi; spark.BorderSizePixel = 0; spark.ZIndex = 160; spark.Parent = dashGui; trackNonWindEffect(spark); Instance.new("UICorner", spark).CornerRadius = UDim.new(1, 0)
         local angle = (math.pi * 2 / count) * i + (math.random(-25, 25) * 0.01)
         local dist = math.random(28, dashSettings.unlimitedPower and 74 or 56)
         local tw = TweenService:Create(spark, TweenInfo.new(0.32, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Position = UDim2.new(0, center.X + math.cos(angle) * dist - sz * 0.5, 0, center.Y + math.sin(angle) * dist - sz * 0.5), BackgroundTransparency = 1, Size = UDim2.new(0, 2, 0, 2) })
@@ -632,9 +678,10 @@ local function spawnEnergySparks()
 end
 
 local function spawnBetaEcho(root)
+    if not dashSettings.visualEffectsEnabled then return end
     local ghost = Instance.new("Part"); ghost.Name = "KartoshkaEcho"
     ghost.Anchored = true; ghost.CanCollide = false; ghost.CanQuery = false; ghost.CanTouch = false
-    ghost.Size = Vector3.new(2, 3, 1); ghost.CFrame = root.CFrame; ghost.Material = Enum.Material.Neon; ghost.Color = THEME.red_hi; ghost.Transparency = 0.55; ghost.Parent = workspace
+    ghost.Size = Vector3.new(2, 3, 1); ghost.CFrame = root.CFrame; ghost.Material = Enum.Material.Neon; ghost.Color = THEME.red_hi; ghost.Transparency = 0.55; ghost.Parent = workspace; trackNonWindEffect(ghost)
     local tw = TweenService:Create(ghost, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Transparency = 1, Size = Vector3.new(2.6, 3.6, 1.4) })
     tw:Play(); tw.Completed:Connect(function() if ghost and ghost.Parent then ghost:Destroy() end end)
 end
@@ -682,8 +729,15 @@ end)
 
 -- ═══════════ 3D WIND / DEBRIS / LOCAL RAGDOLL ═══════════
 local activeWindEffects = {}
+local function clearActiveWindEffects()
+    for i = #activeWindEffects, 1, -1 do
+        local instance = activeWindEffects[i]
+        if instance and instance.Parent then instance:Destroy() end
+        activeWindEffects[i] = nil
+    end
+end
 local function spawn3DWind(root, direction, stage, fallMode)
-    if not root or not root.Parent then return end
+    if not dashSettings.windEnabled or not root or not root.Parent then return end
     stage = math.clamp(stage or 1, 1, 10)
     local folder = Instance.new("Folder")
     folder.Name = fallMode and "PoleznayaFallWind3D" or "PoleznayaDashWind3D"
@@ -743,11 +797,12 @@ local function animeStyleFor(userId)
 end
 
 local function spawnAnimeDashBurst(char, root, userId, strength)
-    if not char or not char.Parent or not root or not root.Parent then return end
+    if not dashSettings.visualEffectsEnabled or not char or not char.Parent or not root or not root.Parent then return end
     local palette = animeStyleFor(userId)
     local folder = Instance.new("Folder")
     folder.Name = "PoleznayaAnimeDashBurst3D"
     folder.Parent = workspace
+    trackNonWindEffect(folder)
 
     local velocity = root.AssemblyLinearVelocity
     local flat = Vector3.new(velocity.X, 0, velocity.Z)
@@ -869,7 +924,7 @@ end)
 
 -- Пять лёгких локальных декоративных моделей мусора. Они не сталкиваются с игроками.
 local function spawnWindDebris(root, direction, stage)
-    if not root or not root.Parent or stage < 5 or math.random() > (0.12 + stage*0.025) then return end
+    if not dashSettings.visualEffectsEnabled or not root or not root.Parent or stage < 5 or math.random() > (0.12 + stage*0.025) then return end
     local defs = {
         {name="PaperScrap", shape=Enum.PartType.Block, size=Vector3.new(0.55,0.04,0.38), color=Color3.fromRGB(225,220,202), mat=Enum.Material.SmoothPlastic},
         {name="CrushedCan", shape=Enum.PartType.Cylinder, size=Vector3.new(0.22,0.48,0.22), color=Color3.fromRGB(190,205,214), mat=Enum.Material.Metal},
@@ -889,6 +944,7 @@ local function spawnWindDebris(root, direction, stage)
         part.Color = def.color; part.Material = def.mat; part.Anchored = true
         part.CanCollide = false; part.CanTouch = false; part.CanQuery = false
         part.Parent = model; model.PrimaryPart = part; model.Parent = workspace
+        trackNonWindEffect(model)
         local startPos = root.Position - forward*2 + right*math.random(-3,3) + Vector3.new(0,math.random(0,3),0)
         part.CFrame = CFrame.new(startPos) * CFrame.Angles(math.random(),math.random(),math.random())
         local velocity = forward*(18+stage*2) + right*math.random(-8,8) + Vector3.new(0,math.random(5,13),0)
@@ -1120,6 +1176,13 @@ RunService.Heartbeat:Connect(function(dt)
         return
     end
 
+    if not dashSettings.windEnabled then
+        windTierLabel.Visible = false
+        clearAmbientWind()
+        clearActiveWindEffects()
+        return
+    end
+
     ensureAmbientWind(char)
     local velocity = root.AssemblyLinearVelocity
     local horizontalVelocity = Vector3.new(velocity.X, 0, velocity.Z)
@@ -1242,6 +1305,7 @@ local function saveConfigSlot(slot)
         enabled = dashSettings.enabled, locked = dashSettings.locked, lookDash = dashSettings.lookDash,
         cameraSnap = dashSettings.cameraSnap, betaEcho = dashSettings.betaEcho, noCooldown = dashSettings.noCooldown,
         unlimitedPower = dashSettings.unlimitedPower, modeDetached = dashSettings.modeDetached,
+        visualEffectsEnabled = dashSettings.visualEffectsEnabled, windEnabled = dashSettings.windEnabled,
     }
     memConfigs[slot] = copy
     if hasFS() then pcall(function() writefile("poleznaya_cfg_" .. tostring(slot) .. ".json", HttpService:JSONEncode(copy)) end) end
@@ -1309,7 +1373,7 @@ openFactorySettings = function()
     UserInputService.InputChanged:Connect(function(input) if mDrag and mStart and mPos and settingsFrame and settingsFrame.Parent and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then local d = input.Position - mStart; settingsFrame.Position = UDim2.new(mPos.X.Scale, mPos.X.Offset + d.X, mPos.Y.Scale, mPos.Y.Offset + d.Y) end end)
     UserInputService.InputEnded:Connect(function(input) if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then mDrag = false end end)
 
-    local scroll = Instance.new("ScrollingFrame"); scroll.Size = UDim2.new(1, -12, 1, -104); scroll.Position = UDim2.new(0, 6, 0, 48); scroll.BackgroundTransparency = 1; scroll.ScrollBarThickness = 4; scroll.CanvasSize = UDim2.new(0, 0, 0, 720); scroll.ZIndex = 201; scroll.Parent = settingsFrame
+    local scroll = Instance.new("ScrollingFrame"); scroll.Size = UDim2.new(1, -12, 1, -104); scroll.Position = UDim2.new(0, 6, 0, 48); scroll.BackgroundTransparency = 1; scroll.ScrollBarThickness = 4; scroll.CanvasSize = UDim2.new(0, 0, 0, 660); scroll.ZIndex = 201; scroll.Parent = settingsFrame
 
     for slot = 1, 3 do
         local sBtn = Instance.new("TextButton"); sBtn.Size = UDim2.new(0, 84, 0, 28); sBtn.Position = UDim2.new(0, 6 + (slot - 1) * 92, 0, 4); sBtn.BackgroundColor3 = THEME.surface; sBtn.Text = "Сохр " .. slot; sBtn.TextColor3 = THEME.energy; sBtn.Font = Enum.Font.GothamBold; sBtn.TextSize = 10; sBtn.BorderSizePixel = 0; sBtn.ZIndex = 202; sBtn.Parent = scroll; Instance.new("UICorner", sBtn).CornerRadius = UDim.new(0, 7)
@@ -1360,12 +1424,24 @@ openFactorySettings = function()
     mkTgl(294, "По взгляду", function() return dashSettings.lookDash end, function(v) dashSettings.lookDash = v end)
     mkTgl(332, "Камера за рывком", function() return dashSettings.cameraSnap end, function(v) dashSettings.cameraSnap = v end)
     mkTgl(370, "Отдельная кнопка режима", function() return dashSettings.modeDetached end, function(v) dashSettings.modeDetached = v; if syncModeVisuals then syncModeVisuals() end end)
+    mkTgl(410, "Все эффекты (кроме ветра)", function() return dashSettings.visualEffectsEnabled end, function(v)
+        dashSettings.visualEffectsEnabled = v
+        if not v then clearNonWindEffects() end
+    end)
+    mkTgl(448, "3D-ветер", function() return dashSettings.windEnabled end, function(v)
+        dashSettings.windEnabled = v
+        if not v then
+            windTierLabel.Visible = false
+            clearAmbientWind()
+            clearActiveWindEffects()
+        end
+    end)
 
-    local betaBtn = Instance.new("TextButton"); betaBtn.Size = UDim2.new(1, -12, 0, 32); betaBtn.Position = UDim2.new(0, 6, 0, 410); betaBtn.Font = Enum.Font.GothamBold; betaBtn.TextSize = 12; betaBtn.BorderSizePixel = 0; betaBtn.AutoButtonColor = false; betaBtn.ZIndex = 202; betaBtn.Parent = scroll; Instance.new("UICorner", betaBtn).CornerRadius = UDim.new(0, 9)
+    local betaBtn = Instance.new("TextButton"); betaBtn.Size = UDim2.new(1, -12, 0, 32); betaBtn.Position = UDim2.new(0, 6, 0, 488); betaBtn.Font = Enum.Font.GothamBold; betaBtn.TextSize = 12; betaBtn.BorderSizePixel = 0; betaBtn.AutoButtonColor = false; betaBtn.ZIndex = 202; betaBtn.Parent = scroll; Instance.new("UICorner", betaBtn).CornerRadius = UDim.new(0, 9)
     local function paintBeta() local on = dashSettings.betaEcho; betaBtn.BackgroundColor3 = on and THEME.energy or THEME.surface; betaBtn.TextColor3 = on and THEME.bg or THEME.energy; betaBtn.Text = "(бета) Эхо-шаг: " .. (on and "ON" or "OFF") end
     paintBeta(); betaBtn.MouseButton1Click:Connect(function() dashSettings.betaEcho = not dashSettings.betaEcho; paintBeta(); saveAutoDash() end)
 
-    local ncCard = Instance.new("Frame"); ncCard.Size = UDim2.new(1, -12, 0, 40); ncCard.Position = UDim2.new(0, 6, 0, 450); ncCard.BackgroundColor3 = THEME.surface; ncCard.BorderSizePixel = 0; ncCard.ZIndex = 202; ncCard.Parent = scroll; Instance.new("UICorner", ncCard).CornerRadius = UDim.new(0, 10)
+    local ncCard = Instance.new("Frame"); ncCard.Size = UDim2.new(1, -12, 0, 40); ncCard.Position = UDim2.new(0, 6, 0, 528); ncCard.BackgroundColor3 = THEME.surface; ncCard.BorderSizePixel = 0; ncCard.ZIndex = 202; ncCard.Parent = scroll; Instance.new("UICorner", ncCard).CornerRadius = UDim.new(0, 10)
     local ncLbl = Instance.new("TextLabel"); ncLbl.Size = UDim2.new(1, -80, 1, 0); ncLbl.Position = UDim2.new(0, 12, 0, 0); ncLbl.BackgroundTransparency = 1; ncLbl.Text = "Без перезарядки"; ncLbl.TextColor3 = THEME.ceramic; ncLbl.TextXAlignment = Enum.TextXAlignment.Left; ncLbl.Font = Enum.Font.GothamBold; ncLbl.TextSize = 12; ncLbl.ZIndex = 203; ncLbl.Parent = ncCard
     local track = Instance.new("TextButton"); track.Size = UDim2.new(0, 52, 0, 26); track.Position = UDim2.new(1, -64, 0.5, -13); track.BorderSizePixel = 0; track.Text = ""; track.AutoButtonColor = false; track.ZIndex = 203; track.Parent = ncCard; Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
     local knob = Instance.new("Frame"); knob.Size = UDim2.new(0, 20, 0, 20); knob.Position = UDim2.new(0, 3, 0.5, -10); knob.BackgroundColor3 = THEME.white; knob.BorderSizePixel = 0; knob.ZIndex = 204; knob.Parent = track; Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
@@ -1380,7 +1456,7 @@ openFactorySettings = function()
         }, function() dashSettings.noCooldown = true; syncTrack(); saveAutoDash() end, syncTrack)
     end)
 
-    local unlimBtn = Instance.new("TextButton"); unlimBtn.Size = UDim2.new(1, -12, 0, 38); unlimBtn.Position = UDim2.new(0, 6, 0, 496); unlimBtn.Font = Enum.Font.GothamBold; unlimBtn.TextSize = 12; unlimBtn.BorderSizePixel = 0; unlimBtn.AutoButtonColor = false; unlimBtn.ZIndex = 202; unlimBtn.Parent = scroll; Instance.new("UICorner", unlimBtn).CornerRadius = UDim.new(0, 9)
+    local unlimBtn = Instance.new("TextButton"); unlimBtn.Size = UDim2.new(1, -12, 0, 38); unlimBtn.Position = UDim2.new(0, 6, 0, 574); unlimBtn.Font = Enum.Font.GothamBold; unlimBtn.TextSize = 12; unlimBtn.BorderSizePixel = 0; unlimBtn.AutoButtonColor = false; unlimBtn.ZIndex = 202; unlimBtn.Parent = scroll; Instance.new("UICorner", unlimBtn).CornerRadius = UDim.new(0, 9)
     local function paintUnlim()
         local on = dashSettings.unlimitedPower
         unlimBtn.BackgroundColor3 = on and THEME.warn or THEME.surface
@@ -1408,6 +1484,7 @@ openFactorySettings = function()
         dashSettings.enabled = true; dashSettings.locked = false; dashSettings.noCooldown = false
         dashSettings.unlimitedPower = false; dashSettings.betaEcho = false; dashSettings.lookDash = false
         dashSettings.cameraSnap = true; dashSettings.modeDetached = false
+        dashSettings.visualEffectsEnabled = true; dashSettings.windEnabled = true
         dashBtn.Size = UDim2.new(0, 56, 0, 56)
         quickGearBtn.Position = UDim2.new(1, -56 - 58, 1, -56 + 4)
         if dashShadow and dashShadow.Parent then
@@ -1415,6 +1492,7 @@ openFactorySettings = function()
             dashShadow.Position = UDim2.new(dashBtn.Position.X.Scale, dashBtn.Position.X.Offset - 12, dashBtn.Position.Y.Scale, dashBtn.Position.Y.Offset - 12)
         end
         syncTrack(); paintUnlim(); paintBeta(); if syncModeVisuals then syncModeVisuals() end
+        clearNonWindEffects()
         for _, fn in ipairs(valueSyncers) do fn() end
         for _, fn in ipairs(toggleSyncers) do fn() end
         saveAutoDash()
